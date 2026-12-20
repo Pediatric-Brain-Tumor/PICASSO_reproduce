@@ -74,14 +74,14 @@ def encode(run: dict, x: torch.Tensor, a) -> tuple[np.ndarray, np.ndarray, int]:
         if header.get("normalize_input"):
             b = (b - mean) / std
         v, i = sae.pre_activation(b).topk(sae.cfg.top_k, dim=-1)
-        idx.append(i.cpu().numpy()); val.append(v.clamp_min(0).cpu().numpy())
+        idx.append(i.cpu().numpy()); val.append(v.cpu().numpy())   # signed, as TopKSAE.encode (no ReLU)
     return np.concatenate(idx), np.concatenate(val), sae.cfg.d_sae
 
 
 def standardized_columns(idx: np.ndarray, val: np.ndarray, d_sae: int, min_freq: float):
-    """Concepts active on >= min_freq of rows, with their mean and std over all rows."""
+    """Concepts active (nonzero, as picasso.metrics counts L0) on >= min_freq of rows, with their mean and std over all rows."""
     n = len(idx)
-    fired = np.bincount(idx[val > 0], minlength=d_sae)
+    fired = np.bincount(idx[val != 0], minlength=d_sae)
     s1 = np.bincount(idx.ravel(), weights=val.ravel(), minlength=d_sae)
     s2 = np.bincount(idx.ravel(), weights=(val.astype(np.float64) ** 2).ravel(), minlength=d_sae)
     keep = np.flatnonzero(fired >= max(min_freq * n, 5))
@@ -97,7 +97,7 @@ def dense_chunk(idx, val, cols, start, stop, device) -> torch.Tensor:
     i, v = idx[start:stop], val[start:stop]
     c = col_of[i]
     r = np.broadcast_to(np.arange(stop - start)[:, None], c.shape)
-    m = (c >= 0) & (v > 0)
+    m = (c >= 0) & (v != 0)
     out = torch.zeros(stop - start, len(cols), device=device)
     out[torch.from_numpy(r[m]).to(device), torch.from_numpy(c[m]).to(device)] = torch.from_numpy(v[m]).float().to(device)
     return out

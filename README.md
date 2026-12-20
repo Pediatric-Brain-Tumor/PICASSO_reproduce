@@ -34,7 +34,7 @@ bash pipeline/04_build_store.sh                    # train / val / test split by
 
 The slide list is `manifests/tcga_dx_all.csv`. It is not in the repository (no data is): build it from
 the GDC with
-`bash scripts/gdc_list.sh > list.tsv && python scripts/make_manifest.py --input list.tsv --out manifests/tcga_dx_all.csv`.
+`mkdir -p manifests && bash scripts/gdc_list.sh > list.tsv && python scripts/make_manifest.py --input list.tsv --out manifests/tcga_dx_all.csv`.
 
 To train on some cancer types only, for example brain tumours, see
 [docs/train_on_subset.md](docs/train_on_subset.md).

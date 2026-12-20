@@ -42,11 +42,14 @@ emb = torch.from_numpy(np.load(cfg.pairs_dir / "test_emb.npy")[: a.n]).to(dev).f
 tiles = np.load(cfg.pairs_dir / "test_tiles.npy", mmap_mode="r")[: a.n]
 with torch.inference_mode():
     f, recon = sae(emb)
-print(f"SAE on test: cos(recon, orig) = {F.cosine_similarity(recon, emb).mean():.4f}, EV = {1 - ((recon-emb).var(0).sum()/emb.var(0).sum()):.4f}, L0 = {(f>0).sum(1).float().mean():.1f}")
+    # as picasso.metrics: global EV = 1 - SSE / centred sum of squares (a constant bias counts as error),
+    # L0 = nonzero codes (TopK keeps signed values)
+    cos_ro = F.cosine_similarity(recon, emb).mean().item()
+    ev = (1 - (recon - emb).double().pow(2).sum() / (emb.double() - emb.double().mean(0)).pow(2).sum()).item()
+    l0 = (f != 0).sum(1).float().mean().item()
+print(f"SAE on test: cos(recon, orig) = {cos_ro:.4f}, EV = {ev:.4f}, L0 = {l0:.1f}")
 res = {"n": a.n, "steps": a.steps, "guidance": a.guidance, "sae": str(a.sae), "emb2img": str(a.emb2img),
-       "sae_on_test": {"cos_recon_orig": F.cosine_similarity(recon, emb).mean().item(),
-                       "ev": (1 - ((recon - emb).var(0).sum() / emb.var(0).sum())).item(),
-                       "l0": (f > 0).sum(1).float().mean().item()}}
+       "sae_on_test": {"cos_recon_orig": cos_ro, "ev": ev, "l0": l0}}
 gens, per_tile = {}, {}
 for name, cond in [("orig", emb), ("recon", recon)]:
     g = torch.Generator(device=dev).manual_seed(0)

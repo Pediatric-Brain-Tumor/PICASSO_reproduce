@@ -52,7 +52,7 @@ from PIL import Image, ImageDraw
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from picasso.embed import VIRCHOW2, build_model  # noqa: E402
-from picasso.model import load as load_sae  # noqa: E402
+from picasso.model import load as load_sae, require_raw_cls  # noqa: E402
 
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument("--emb2img", type=pathlib.Path, help="Emb2Img EMA checkpoint folder (not needed with --dry-run)")
@@ -116,6 +116,7 @@ def cache_ref(c: int) -> tuple[float, int]:
 
 
 # --- models ------------------------------------------------------------------------------
+require_raw_cls(a.sae)   # sources, re-embedding and decoder edits are all in raw CLS space
 sae = load_sae(a.sae, dev).eval()
 vit, mean, std, _ = build_model(VIRCHOW2, dev)
 amp = dict(device_type="cuda", dtype=torch.float16) if dev.startswith("cuda") else dict(device_type="cpu", enabled=False)
@@ -190,12 +191,15 @@ else:
     with h5py.File(a.features, "r") as f:
         coords = f["coords"][:].astype(np.int64)
         feats = f["features"][:]
+        feat_tile = f["coords"].attrs.get("patch_size_level0")   # TRIDENT records the tile size with the coords
     pool_emb = torch.from_numpy(feats[:, :sae.cfg.d_model]).float()
     tile_l0 = a.tile_l0
     if tile_l0 is None:
         ph5 = a.features.parents[1] / "patches" / f"{a.features.stem}_patches.h5"
         tile_l0 = 512
-        if ph5.exists():
+        if feat_tile is not None:
+            tile_l0 = int(round(float(feat_tile)))
+        elif ph5.exists():
             with h5py.File(ph5, "r") as f:
                 tile_l0 = int(f["coords"].attrs["patch_size_level0"])
     slide = openslide.OpenSlide(str(a.slide))
@@ -289,8 +293,11 @@ for c in concepts:
         ref_source = f"99th percentile where on, {int(on.sum()):,} tiles of the pool" if on.sum() >= 20 else "pool maximum (fewer than 20 tiles on)"
     res = {"freq_in_pool": float(on.mean()), "n_on": int(on.sum()), "ref_activation": ref, "ref_source": ref_source}
     print(f"#{c}: on {100 * on.mean():.2f}% of {pool_name}, ref activation {ref:.2f} ({ref_source})", flush=True)
-    if a.mode in ("raise", "both") and ref > 0:
-        off = np.flatnonzero(~on & usable)
+    off = np.flatnonzero(~on & usable)
+    if a.mode in ("raise", "both") and ref > 0 and len(off) == 0:
+        print("  raise skipped: the concept is on in every usable tile", flush=True)
+        res["raise"] = {"skipped": "no usable tile where the concept is off"}
+    elif a.mode in ("raise", "both") and ref > 0:
         rows = np.sort(rng.choice(off, min(a.n_tiles, len(off)), replace=False))
         real = tiles_u8(rows)
         real01 = to01(real)

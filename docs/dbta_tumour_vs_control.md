@@ -49,13 +49,16 @@ statistics should be read with that in mind (gate G2: explained variance ≥ 0.7
 ## Statistics (step 4)
 
 For every concept active on at least `--min-slides` slides:
-- **AUC** of the concept's slide prevalence for the target group (tumour vs control; and each
+- **AUC** of the concept's prevalence for the target group (tumour vs control; and each
   diagnosis with at least `--min-class` slides vs all other tumours). AUC > 0.5: more prevalent in
-  the target group.
+  the target group. The test unit is the patient: a patient's slides in a group are averaged, so
+  several slides of one patient count once (a patient with slides in both groups is one unit in each).
+  Without patient ids every slide is its own unit.
 - **p-value** from the Mann–Whitney U test (normal approximation with tie correction), and
   **Benjamini–Hochberg q** over all concepts tested for that contrast.
-- **Permutation null**: labels shuffled `--n-perm` times (within the same group sizes); the number of
-  concepts reaching the hit threshold under shuffled labels shows how many hits chance alone gives.
+- **Permutation null**: patient labels shuffled `--n-perm` times (within the same group sizes); the
+  number of concepts reaching the hit threshold under shuffled labels, by the same rule as the real
+  hits (seed concordance included), shows how many hits chance alone gives.
 - **Bootstrap 95% CI** of the AUC for the top concepts, resampling patients (or slides when there are
   no patient ids), stratified by group.
 - **Seed concordance** (when slide summaries for seeds 43 and 44 and their `matches_*.parquet` from
@@ -78,7 +81,7 @@ imbalance, but the CIs will be wide on the control side; report n per group with
 - **Tissue amount and quality.** Small biopsies, crush artifact and older slides (1995 onwards) may
   differ between groups. Report concepts that also predict scan year or tile count, and flag concepts
   that look like artifacts (blur, folds, pen) in review.
-- **Many slides per patient** inflate significance; use patient-level resampling where ids exist.
+- **Many slides per patient** would inflate significance; the tests run on patients, so give patient ids.
 - **Concepts from one seed** can be arbitrary; prefer concepts with a seed match (r ≥ 0.7).
 
 ## Outputs (all under `$OUTPUT_ROOT/dbta/`, private)

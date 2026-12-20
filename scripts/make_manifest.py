@@ -6,7 +6,7 @@ By default every listed slide is kept. ``--projects`` keeps only some TCGA proje
     python scripts/make_manifest.py --input gdc_tcga_dx_slides.tsv --out manifests/tcga_dx_all.csv
     python scripts/make_manifest.py --input manifests/tcga_dx_all.csv --projects TCGA-GBM,TCGA-LGG --out manifests/brain.csv
 """
-import argparse, collections, csv, random
+import argparse, collections, csv, os, random
 
 p = argparse.ArgumentParser()
 p.add_argument("--input", required=True, help="GDC listing (.tsv) or manifest (.csv)")
@@ -50,6 +50,7 @@ else:
         if acc + r["size"] <= a.budget_bytes:
             chosen.append(r); acc += r["size"]
 chosen = sorted(chosen, key=lambda r: (r["project"], r["file_name"]))
+os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)   # manifests/ is not in git
 with open(a.out, "w", newline="") as fd:
     w = csv.writer(fd, lineterminator="\n")
     w.writerow(["order", "file_id", "file_name", "project", "case", "file_size", "md5sum"])

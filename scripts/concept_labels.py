@@ -6,13 +6,16 @@ tumour), ``project`` (diagnosis) and ``patient``. Contrasts:
   dx:<diagnosis>                    one diagnosis vs all other tumour slides, for diagnoses with at
                                     least --min-class slides (--no-diagnoses skips these)
 
-For every concept active on at least --min-slides slides of the contrast, using its slide prevalence
-(share of tiles where active): AUC (> 0.5: more prevalent in the positive group), two-sided
-Mann-Whitney p (normal approximation, tie-corrected), Benjamini-Hochberg q over the concepts tested;
-a label-permutation null (--n-perm shuffles; hits found with shuffled labels); for the top concepts a
-bootstrap 95% CI of the AUC resampling patients within each group; with --other/--matches, the AUC of
-the best-matching concept in other SAE seeds (same sign = consistent). Hit: q < --hit-q and AUC >=
---hit-auc or <= 1 - --hit-auc, and, where seeds are given, the same direction in every other seed.
+For every concept active on at least --min-slides slides of the contrast, using its prevalence (share of
+tiles where active) averaged over each patient's slides in a group, so that every patient counts once per
+group and repeated slides do not inflate significance: AUC (> 0.5: more prevalent in the positive group),
+two-sided Mann-Whitney p (normal approximation, tie-corrected), Benjamini-Hochberg q over the concepts
+tested; a label-permutation null (--n-perm shuffles of the patient labels; hits found with shuffled
+labels, by the same rule as the real hits, seed concordance included); for the top concepts a bootstrap
+95% CI of the AUC resampling patients within each group; with --other/--matches, the AUC of the
+best-matching concept in other SAE seeds (same sign = consistent). Hit: q < --hit-q and AUC >= --hit-auc
+or <= 1 - --hit-auc, and, where seeds are given, the same direction in every other seed. A patient with
+slides in both groups of a contrast is one unit in each.
 
 Slide classifiers (patient-grouped, stratified 5-fold CV, logistic regression): mean class token vs
 concept prevalence, AUC per contrast; for tumour_vs_control also the AUC with shuffled labels
@@ -145,6 +148,20 @@ def is_hit(auc, q):
     return (q < a.hit_q) & ((auc >= a.hit_auc) | (auc <= 1 - a.hit_auc))
 
 
+def by_patient(M, pat, y):
+    """Mean of the rows of M over each (patient, label) unit: [units, cols], unit labels, unit patients."""
+    keys = np.array([f"{q}\x00{int(v)}" for q, v in zip(pat, y)])
+    uk, inv = np.unique(keys, return_inverse=True)
+    out = np.zeros((len(uk), M.shape[1]), np.float64)
+    np.add.at(out, inv, M)
+    cnt = np.bincount(inv, minlength=len(uk))
+    yu = np.zeros(len(uk), bool)
+    yu[inv] = y
+    pu = np.empty(len(uk), dtype=object)
+    pu[inv] = pat
+    return (out / cnt[:, None]).astype(np.float32), yu, pu
+
+
 contrasts = [("tumour_vs_control", np.ones(len(ids), bool), group == "tumour")]
 if not a.no_diagnoses:
     tum = group == "tumour"
@@ -159,34 +176,45 @@ for name, sel, ypos in contrasts:
     if y.sum() == 0 or (~y).sum() == 0:
         print(f"{name}: skipped (one group is empty)")
         continue
-    X = P[sel]
+    X = P[sel]                                   # slides, for the descriptive columns
     tested = np.flatnonzero((X > 0).sum(0) >= a.min_slides)
-    auc, pv, R, var = rank_stats(X[:, tested], y)
+    # statistics on patients: one unit per (patient, label), its slides' mean prevalence
+    Xu, yu, pu = by_patient(X[:, tested], patient[sel], y)
+    auc, pv, R, var = rank_stats(Xu, yu)
     q = bh(pv)
     hit = is_hit(auc, q)
-    # permutation null: shuffled labels, same group sizes
-    n1, n0 = int(y.sum()), int((~y).sum())
-    null_hits = []
-    for _ in range(a.n_perm):
-        yp = rng.permutation(y)
-        U = R[yp].sum(0) - n1 * (n1 + 1) / 2
-        auc_p = U / (n1 * n0)
-        pv_p = 2 * stats.norm.sf(np.abs((U - n1 * n0 / 2) / np.sqrt(np.maximum(var, 1e-12))))
-        null_hits.append(int(is_hit(auc_p, bh(pv_p)).sum()))
-    # seed concordance
-    seed_auc = {}
+    # seed concordance: AUC of the best-matching concept in every other seed, on the same units
+    seed_auc, seed_R = {}, []
     for o in others:
         b = o["best"][tested]
         oa = np.full(len(tested), np.nan)
-        ok = b >= 0
-        if ok.any():
-            oa[ok] = rank_stats(o["P"][sel][:, b[ok]], y)[0]
+        ok = np.flatnonzero(b >= 0)
+        if len(ok):
+            Ou = by_patient(o["P"][sel][:, b[ok]], patient[sel], y)[0]
+            oa[ok] = rank_stats(Ou, yu)[0]
+            seed_R.append((ok, stats.rankdata(Ou, axis=0)))
+        else:
+            seed_R.append((ok, None))
         seed_auc[o["name"]] = (oa, o["corr"][tested])
-        same = np.sign(oa - 0.5) == np.sign(auc - 0.5)
-        hit &= same
+        hit &= np.sign(oa - 0.5) == np.sign(auc - 0.5)
+    # permutation null: shuffled unit labels, same group sizes, same hit rule (seed concordance included)
+    n1, n0 = int(yu.sum()), int((~yu).sum())
+    null_hits = []
+    for _ in range(a.n_perm):
+        yp = rng.permutation(yu)
+        U = R[yp].sum(0) - n1 * (n1 + 1) / 2
+        auc_p = U / (n1 * n0)
+        pv_p = 2 * stats.norm.sf(np.abs((U - n1 * n0 / 2) / np.sqrt(np.maximum(var, 1e-12))))
+        hit_p = is_hit(auc_p, bh(pv_p))
+        for ok, Ro in seed_R:
+            oa_p = np.full(len(tested), np.nan)
+            if Ro is not None:
+                oa_p[ok] = (Ro[yp].sum(0) - n1 * (n1 + 1) / 2) / (n1 * n0)
+            hit_p &= np.sign(oa_p - 0.5) == np.sign(auc_p - 0.5)
+        null_hits.append(int(hit_p.sum()))
     order = np.argsort(-np.abs(auc - 0.5))
     rows = sorted(set(order[:a.keep].tolist()) | set(np.flatnonzero(hit).tolist()), key=lambda i: -abs(auc[i] - 0.5))
-    ci = {i: boot_ci(X[:, tested[i]], y, patient[sel], a.n_boot) for i in rows[:a.top]}   # the table's top rows
+    ci = {i: boot_ci(Xu[:, i], yu, pu, a.n_boot) for i in rows[:a.top]}   # the table's top rows
     table = {
         "concept": tested[rows], "auc": auc[rows], "p": pv[rows], "q": q[rows], "hit": hit[rows],
         "ci_lo": [ci.get(i, (np.nan, np.nan))[0] for i in rows], "ci_hi": [ci.get(i, (np.nan, np.nan))[1] for i in rows],
@@ -198,13 +226,15 @@ for name, sel, ypos in contrasts:
         table[f"match_r_{oname}"] = oc[rows]
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", name)
     pl.DataFrame(table).write_csv(a.out_dir / f"associations_{safe}.csv")
-    summary["contrasts"][name] = {"n_pos": n1, "n_neg": n0, "n_patients": int(len(np.unique(patient[sel]))),
+    summary["contrasts"][name] = {"n_pos": n1, "n_neg": n0, "units": "patient",
+                                  "slides_pos": int(y.sum()), "slides_neg": int((~y).sum()),
+                                  "n_patients": int(len(np.unique(patient[sel]))),
                                   "concepts_tested": int(len(tested)), "hits": int(hit.sum()),
                                   "null_hits_mean": float(np.mean(null_hits)) if null_hits else None,
                                   "null_hits_max": int(np.max(null_hits)) if null_hits else None,
                                   "hits_vs_null": (float(hit.sum() / max(np.mean(null_hits), 1e-9))
                                                    if null_hits and hit.sum() else None)}
-    print(f"{name}: {n1} vs {n0} slides, {len(tested):,} concepts tested, {int(hit.sum())} hits "
+    print(f"{name}: {n1} vs {n0} patients ({int(y.sum())} vs {int((~y).sum())} slides), {len(tested):,} concepts tested, {int(hit.sum())} hits "
           f"(shuffled labels: mean {np.mean(null_hits) if null_hits else float('nan'):.1f})", flush=True)
 
 # --- classifiers -------------------------------------------------------------------------------
@@ -220,12 +250,18 @@ if not a.no_classifier:
     rows = []
     for name, sel, ypos in contrasts[:1] + ([] if a.no_diagnoses else contrasts[1:]):
         y = ypos[sel].astype(int)
-        k = min(5, int(min(y.sum(), (1 - y).sum())), len(np.unique(patient[sel])))
+        pats = patient[sel]
+        # folds are bounded by patients, not slides: grouped CV puts all of a patient's slides in one fold
+        k = min(5, len(np.unique(pats[y == 1])), len(np.unique(pats[y == 0])))
         if k < 2:
+            print(f"classifier {name}: skipped (fewer than 2 patients in a class)")
             continue
         def cv_auc(F, yy):
+            """Out-of-fold AUC; nan if a training fold would hold one class only."""
             prob = np.zeros(len(yy))
-            for tr, te in StratifiedGroupKFold(k, shuffle=True, random_state=a.seed).split(F, yy, patient[sel]):
+            for tr, te in StratifiedGroupKFold(k, shuffle=True, random_state=a.seed).split(F, yy, pats):
+                if len(np.unique(yy[tr])) < 2:
+                    return float("nan")
                 clf = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000, C=0.1, class_weight="balanced"))
                 prob[te] = clf.fit(F[tr], yy[tr]).predict_proba(F[te])[:, 1]
             return float(roc_auc_score(yy, prob))
@@ -234,17 +270,21 @@ if not a.no_classifier:
             row = {"contrast": name, "features": fname, "n_features": F.shape[1], "folds": k, "auc": cv_auc(F[sel], y)}
             if name == "tumour_vs_control" and a.classifier_null:
                 # labels shuffled between patients (patients keep one label), same group sizes
-                pats = patient[sel]
                 null = []
                 for _ in range(a.classifier_null):
                     up, inv = np.unique(pats, return_inverse=True)
                     lab = np.zeros(len(up), int)
                     lab[rng.choice(len(up), len(np.unique(pats[y == 1])), replace=False)] = 1
                     null.append(cv_auc(F[sel], lab[inv]))
-                row |= {"null_auc_mean": float(np.mean(null)), "null_auc_sd": float(np.std(null)), "null_runs": len(null)}
+                null = [v for v in null if not np.isnan(v)]
+                if null:
+                    row |= {"null_auc_mean": float(np.mean(null)), "null_auc_sd": float(np.std(null)), "null_runs": len(null)}
             rows.append(row)
             extra = (f" (shuffled labels: {row['null_auc_mean']:.3f} ± {row['null_auc_sd']:.3f})"
                      if "null_auc_mean" in row else "")
+            if np.isnan(row["auc"]):
+                print(f"classifier {name} {fname}: AUC not computed (a training fold has one class only)", flush=True)
+                continue
             print(f"classifier {name} {fname}: AUC {row['auc']:.3f}{extra}", flush=True)
     if rows:
         pl.DataFrame(rows).write_csv(a.out_dir / "classifier.csv")

@@ -57,7 +57,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--max-tiles-per-slide", type=int, default=None)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--workers", type=int, default=8)
-    p.add_argument("--force", action="store_true", help="re-import even if settings changed")
+    p.add_argument("--force", action="store_true", help="re-import every slide (rewrites existing outputs), even if settings changed")
     p.add_argument("--check", action="store_true", help="report what the manifest matches, import nothing")
     return p.parse_args()
 
@@ -84,7 +84,7 @@ def read_manifest(path: str, projects: str | None) -> tuple[dict[str, str], dict
     if "slide_id" in man.columns:
         ids = man["slide_id"].to_list()
     elif "file_name" in man.columns:
-        ids = [next((f.removesuffix(e) for e in SLIDE_EXTS if f.lower().endswith(e)), f) for f in man["file_name"]]
+        ids = [next((f[: -len(e)] for e in SLIDE_EXTS if f.lower().endswith(e)), f) for f in man["file_name"]]   # any case: .SVS too
     else:
         sys.exit(f"{path} needs a slide_id (or file_name) column; it has {man.columns}")
     if "project" not in man.columns:
@@ -113,8 +113,10 @@ def features_file(coords_dir: pathlib.Path, enc: str, sid: str) -> pathlib.Path:
 
 def import_slide(sid: str, cdir: pathlib.Path, a, encoders: list[str], project: str, patient: str | None, svs: str) -> dict:
     coords = meta = None
+    width = {}
     for enc in encoders:
         with h5py.File(features_file(cdir, enc, sid), "r") as f:
+            width[enc] = f["features"].shape[1]
             if f["features"].shape[1] not in (CLS_DIM[enc], 2 * CLS_DIM[enc]):
                 return {"slide_id": sid, "error": f"{enc} width {f['features'].shape[1]}"}
             if coords is None:
@@ -131,7 +133,10 @@ def import_slide(sid: str, cdir: pathlib.Path, a, encoders: list[str], project: 
 
     tiles_out = a.data_root / "tiles" / sid
     done = [a.data_root / "embeddings" / enc / f"{sid}.done" for enc in encoders]
-    if all(d.exists() for d in done) and (tiles_out / "tiles.parquet").exists():
+    wanted = [tiles_out / "tiles.parquet", *done, *(d.with_name(f"{sid}.cls.npy") for d in done)]
+    wanted += [d.with_name(f"{sid}.meanpatch.npy") for enc, d in zip(encoders, done)
+               if a.meanpatch and enc == "virchow2" and width[enc] == 2 * CLS_DIM[enc]]
+    if not a.force and all(w.exists() for w in wanted):   # --force rewrites (e.g. a new tile cap or seed)
         return info
     tiles_out.mkdir(parents=True, exist_ok=True)
     pl.DataFrame({"slide_id": [sid] * len(keep), "x": coords[keep, 0].astype(np.int32), "y": coords[keep, 1].astype(np.int32),

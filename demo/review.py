@@ -93,7 +93,8 @@ class ReviewStore:
         out = {}
         with p.open(newline="") as f:
             for row in csv.DictReader(f):
-                if row.get("slide_id", self.slide_id) == self.slide_id:
+                # concept ids are specific to one SAE: match both the slide and the SAE
+                if row.get("slide_id", self.slide_id) == self.slide_id and row.get("sae", self.sae) == self.sae:
                     out[int(row["concept"])] = row
         return out
 

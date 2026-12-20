@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
-from picasso.model import load  # noqa: E402
+from picasso.model import load, require_raw_cls  # noqa: E402
 
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument("--sae", required=True, type=pathlib.Path)
@@ -28,14 +28,16 @@ p.add_argument("--features", required=True, type=pathlib.Path, help="TRIDENT fea
 p.add_argument("--slide", required=True, type=pathlib.Path, help="the slide file (OpenSlide), for the tile images")
 p.add_argument("--out", required=True, type=pathlib.Path)
 p.add_argument("--tile-l0", type=int, default=None,
-               help="tile size in level-0 px (default: read from the TRIDENT patches .h5, else 512)")
+               help="tile size in level-0 px (default: read from the features or TRIDENT patches .h5, else 512)")
 a = p.parse_args()
 
+require_raw_cls(a.sae)
 sae = load(a.sae)
 d = sae.cfg.d_model
 with h5py.File(a.features, "r") as f:
     coords = f["coords"][:]
     feats = f["features"][:]
+    feat_tile = f["coords"].attrs.get("patch_size_level0")   # TRIDENT records the tile size with the coords
 if feats.shape[1] == 2 * d:            # TRIDENT Virchow2 = [CLS, mean patch]: keep CLS, as in training
     feats = feats[:, :d]
 assert feats.shape[1] == d, f"features have {feats.shape[1]} dims, the SAE expects {d}"
@@ -44,7 +46,9 @@ tile = a.tile_l0
 if tile is None:
     patches = a.features.parents[1] / "patches" / f"{a.features.stem}_patches.h5"
     tile = 512
-    if patches.exists():
+    if feat_tile is not None:
+        tile = int(round(float(feat_tile)))
+    elif patches.exists():
         with h5py.File(patches, "r") as f:
             tile = int(f["coords"].attrs["patch_size_level0"])
 

@@ -29,7 +29,7 @@ import torch
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from picasso.embed import VIRCHOW2, SlideTiles, build_model  # noqa: E402
-from picasso.model import load  # noqa: E402
+from picasso.model import load, require_raw_cls  # noqa: E402
 
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument("--sae", required=True, type=pathlib.Path)
@@ -50,11 +50,14 @@ t0 = time.time()
 with h5py.File(a.features, "r") as f:
     coords = f["coords"][: a.limit].astype(np.int64)
     ref = f["features"][: a.limit]
+    feat_tile = f["coords"].attrs.get("patch_size_level0")   # TRIDENT records the tile size with the coords
 tile = a.tile_l0
 if tile is None:
     patches = a.features.parents[1] / "patches" / f"{a.features.stem}_patches.h5"
     tile = 512
-    if patches.exists():
+    if feat_tile is not None:
+        tile = int(round(float(feat_tile)))
+    elif patches.exists():
         with h5py.File(patches, "r") as f:
             tile = int(f["coords"].attrs["patch_size_level0"])
 assert tile % a.frac == 0, f"tile {tile} is not divisible by --frac {a.frac}"
@@ -64,6 +67,7 @@ grid = np.concatenate([coords + o for o in offsets])          # first block = th
 n = len(coords)
 print(f"{n:,} tiles x {len(offsets)} grids = {len(grid):,} tiles to embed (tile {tile} px level 0, step {step})")
 
+require_raw_cls(a.sae)
 sae = load(a.sae, a.device)
 d, k = sae.cfg.d_model, sae.cfg.top_k
 model, mean, std, _ = build_model(VIRCHOW2, a.device)
