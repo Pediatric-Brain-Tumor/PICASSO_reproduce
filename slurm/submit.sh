@@ -190,6 +190,28 @@ EOF
       dep=$J
     done ;;
 
+  dcbt-import|dcbt-concepts|dcbt-labels|dcbt-report|dcbt-tiles|dcbt)
+    # DCBT (Dell Children's) SAE validation (docs/dcbt_validation.md). Needs the manifest from
+    # scripts/make_dcbt_manifest.py at ${DCBT_MANIFEST:-$DCBT_OUT/manifest.csv}; dcbt-import needs DCBT_TRIDENT,
+    # dcbt-tiles needs the import run with DCBT_SLIDES. "dcbt" submits all five, each after the one before.
+    need ALLOCATION OUTPUT_ROOT
+    MANI=${DCBT_MANIFEST:-${DCBT_OUT:-$SCRATCH/picasso/dcbt}/manifest.csv}
+    [ -f "$MANI" ] || { echo "no manifest $MANI: run scripts/make_dcbt_manifest.py first" >&2; exit 1; }
+    case $what in dcbt|dcbt-import) need DCBT_TRIDENT ;; esac
+    dep=${DEPEND:-}
+    for st in import concepts labels report tiles; do
+      [ "$what" = dcbt ] || [ "$what" = "dcbt-$st" ] || continue
+      case $st in
+        import)   J=$(job -p "$CPU_PART" -t 02:00:00 $(after "$dep") "$@" slurm/dcbt.sbatch import) ;;
+        concepts) J=$(job -p "$GPU_PART" -t 01:00:00 $(after "$dep") "$@" slurm/dcbt.sbatch concepts) ;;
+        labels)   J=$(job -p "$CPU_PART" -t 02:00:00 $(after "$dep") "$@" slurm/dcbt.sbatch labels) ;;
+        report)   J=$(job -p "$CPU_PART" -t 00:30:00 $(after "$dep") "$@" slurm/dcbt.sbatch report) ;;
+        tiles)    J=$(job -p "$GPU_PART" -t 01:00:00 $(after "$dep") "$@" slurm/dcbt.sbatch tiles) ;;
+      esac
+      echo "dcbt-$st job $J -> ${DCBT_OUT:-$SCRATCH/picasso/dcbt}"
+      dep=$J
+    done ;;
+
   emb2img-download)
     # Login node, once: the diffusion, VAE and Virchow2 weights into $HF_HOME (jobs run offline).
     # Virchow2 is gated: accept its terms on huggingface.co/paige-ai/Virchow2, then `hf auth login`.
@@ -235,5 +257,5 @@ EOF
     J=$(submit_emb2img train "${DEPEND:-}" -p "$GPU_PART" -t 24:00:00 "$@")
     echo "emb2img train job $J" ;;
 
-  *) echo "usage: slurm/submit.sh setup | test | all | data | sae <table.tsv> | compare <table.tsv> | concepts <table.tsv> | concept-pixels <table.tsv> | demo-shifted <slide> <features.h5> | concept-steer <slide> <features.h5>|test-pool|pairs | sae-recon-gen | dbta[-tile|-embed|-concepts|-labels] | emb2img-download | emb2img-test | emb2img | emb2img-train" >&2; exit 1 ;;
+  *) echo "usage: slurm/submit.sh setup | test | all | data | sae <table.tsv> | compare <table.tsv> | concepts <table.tsv> | concept-pixels <table.tsv> | demo-shifted <slide> <features.h5> | concept-steer <slide> <features.h5>|test-pool|pairs | sae-recon-gen | dbta[-tile|-embed|-concepts|-labels] | dcbt[-import|-concepts|-labels|-report|-tiles] | emb2img-download | emb2img-test | emb2img | emb2img-train" >&2; exit 1 ;;
 esac
