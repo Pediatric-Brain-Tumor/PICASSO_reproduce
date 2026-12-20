@@ -49,7 +49,7 @@ case "$STAGE" in
       fi
     done
     python scripts/concept_labels.py --manifest "$MANIFEST" --slide-concepts "$DCBT_OUT/slide_concepts_${RUNS[0]}.npz" \
-      "${ARGS[@]}" --out-dir "$DCBT_OUT/labels_${RUNS[0]}" ${LABEL_ARGS:---min-class 10} ;;
+      "${ARGS[@]}" --out-dir "$DCBT_OUT/labels_${RUNS[0]}" ${LABEL_ARGS:---min-class 10 --seed-margin 0.1} ;;
   report)
     ARGS=()
     IFS=';' read -ra PL <<< "${PAIRS:-}"

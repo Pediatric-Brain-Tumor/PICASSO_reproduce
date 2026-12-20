@@ -51,6 +51,8 @@ p.add_argument("--top", type=int, default=50, help="concepts per contrast that g
 p.add_argument("--keep", type=int, default=500, help="rows per contrast in the CSV (plus every hit)")
 p.add_argument("--hit-q", type=float, default=0.01)
 p.add_argument("--hit-auc", type=float, default=0.80)
+p.add_argument("--seed-margin", type=float, default=0.0,
+               help="other seeds must agree by at least this much: AUC >= 0.5 + m (or <= 0.5 - m); 0 = same side of 0.5")
 p.add_argument("--no-classifier", action="store_true")
 p.add_argument("--classifier-null", type=int, default=20,
                help="label shuffles for the tumour_vs_control classifier: its AUC under no signal (mean, sd)")
@@ -144,6 +146,12 @@ def boot_ci(x, y, pat, n):
     return (float(np.percentile(out, 2.5)), float(np.percentile(out, 97.5))) if out else (np.nan, np.nan)
 
 
+def agrees(other, auc):
+    """Another seed's AUC points the same way as auc, by at least --seed-margin."""
+    return np.where(auc >= 0.5, other >= 0.5 + a.seed_margin, other <= 0.5 - a.seed_margin) & ~np.isnan(other) \
+        if a.seed_margin else np.sign(other - 0.5) == np.sign(auc - 0.5)
+
+
 def is_hit(auc, q):
     return (q < a.hit_q) & ((auc >= a.hit_auc) | (auc <= 1 - a.hit_auc))
 
@@ -196,7 +204,7 @@ for name, sel, ypos in contrasts:
         else:
             seed_R.append((ok, None))
         seed_auc[o["name"]] = (oa, o["corr"][tested])
-        hit &= np.sign(oa - 0.5) == np.sign(auc - 0.5)
+        hit &= agrees(oa, auc)
     # permutation null: shuffled unit labels, same group sizes, same hit rule (seed concordance included)
     n1, n0 = int(yu.sum()), int((~yu).sum())
     null_hits = []
@@ -210,7 +218,7 @@ for name, sel, ypos in contrasts:
             oa_p = np.full(len(tested), np.nan)
             if Ro is not None:
                 oa_p[ok] = (Ro[yp].sum(0) - n1 * (n1 + 1) / 2) / (n1 * n0)
-            hit_p &= np.sign(oa_p - 0.5) == np.sign(auc_p - 0.5)
+            hit_p &= agrees(oa_p, auc_p)
         null_hits.append(int(hit_p.sum()))
     order = np.argsort(-np.abs(auc - 0.5))
     rows = sorted(set(order[:a.keep].tolist()) | set(np.flatnonzero(hit).tolist()), key=lambda i: -abs(auc[i] - 0.5))

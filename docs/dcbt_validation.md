@@ -39,13 +39,18 @@ pathology says they should?
 | 0 | Manifest: `project` = Classification, `group` = control if non-neoplastic, `patient` = code | `scripts/make_dcbt_manifest.py` | login node |
 | 1 | TRIDENT Virchow2 features -> per-slide class tokens (all tiles, no cap) | `scripts/import_trident.py` | `dcbt-import`, CPU |
 | 2 | SAE codes per tile, summarised per slide, plus SAE fit | `scripts/slide_concepts.py` | `dcbt-concepts`, GPU |
-| 3 | Associations, permutation null, bootstrap CIs, seed concordance, classifiers | `scripts/concept_labels.py --min-class 10` | `dcbt-labels`, CPU |
+| 3 | Associations, permutation null, bootstrap CIs, seed concordance, classifiers | `scripts/concept_labels.py --min-class 10 --seed-margin 0.1` | `dcbt-labels`, CPU |
 | 4 | Aggregate-only export, pair contrasts, per-class prevalence of watched concepts, leak check | `scripts/dcbt_report.py` | `dcbt-report`, CPU |
 | 5 | Top tiles of the exported concepts (PRIVATE) | `scripts/dcbt_top_tiles.py` | `dcbt-tiles`, GPU |
 
 The thresholds are as declared for DBTA (docs/dbta_tumour_vs_control.md): hit = q < 0.01,
-AUC ≥ 0.80 or ≤ 0.20, same direction in the other seeds, hits at least 10x the permutation null.
+AUC ≥ 0.80 or ≤ 0.20, the matched concept in every other seed at AUC ≥ 0.60 (or ≤ 0.40; `--seed-margin 0.1`; a bare same-side-of-0.5 rule let seed AUCs of 0.49 pass), hits at least 10x the permutation null.
 With roughly 280 slides, and classes of 12 to 100 patients, the CIs will be wide. Report n with every number.
+
+## Known data issues (first local run, 2026-12-20)
+
+- 21 slides with 20x / 0.293 µm/px metadata were tiled by TRIDENT as native 5x (64 px level-0 tiles, ~19 µm), giving 58% of all tiles and EV ≈ −0.05. Rerun TRIDENT for them; until then use the run without them.
+- 186 slides are 10x scans (0.586 µm/px) tiled as 20x, i.e. upsampled 2x: blurrier than the SAE's training tiles.
 
 ## What may leave TACC
 
