@@ -108,6 +108,25 @@ def export_safetensors(sae: TopKSAE, out_dir: pathlib.Path, extra: dict | None =
     (out_dir / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
 
 
+def require_raw_cls(path: pathlib.Path) -> None:
+    """Exit unless the SAE was trained on raw class tokens (field cls, no normalize_input).
+
+    Tools that encode raw CLS features or add decoder directions in raw CLS space would give wrong
+    codes and edits for SAEs trained on z-scored inputs or on mean-patch tokens.
+    """
+    path = pathlib.Path(path)
+    if path.is_dir() or path.suffix == ".safetensors":
+        cfg_path = (path if path.is_dir() else path.parent) / "config.json"
+        header = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+    else:
+        with open(path, "rb") as fd:
+            header = json.loads(fd.readline())
+    if header.get("normalize_input"):
+        raise SystemExit(f"{path} was trained with normalize_input: this tool takes raw CLS features only")
+    if header.get("field", "cls") != "cls":
+        raise SystemExit(f"{path} was trained on {header['field']!r} tokens: this tool takes CLS features only")
+
+
 def load(path: pathlib.Path, device: str = "cpu") -> TopKSAE:
     """Load ``sae.pt`` (training format) or a release directory / ``sae.safetensors``."""
     path = pathlib.Path(path)
